@@ -66,20 +66,28 @@ const NODE_BUILTINS = [
  *
  * 此插件在打包阶段把 sftp/ftp 驱动及 ssh2 模块替换为空壳桩模块，确保产物完全不包含对原生 .node 文件的间接依赖。
  */
-const emptyNodeDriverPlugin = {
+const emptyNodeDriverPlugin = (opts = {}) => ({
   name: "empty-node-driver",
   setup(build) {
     // 匹配所有导入 sftp / ftp 驱动的路径（静态 import 和动态 import 都会经过 onResolve）
     build.onResolve({ filter: /drivers[\\/](sftp|ftp)([\\/].*)?$/ }, (args) => {
       return { path: args.path, namespace: "empty-node-driver" }
     })
-    // 拦截直接引用 ssh2 / cpu-features / iconv-lite / mysql2
-    build.onResolve({ filter: /^(ssh2|cpu-features|iconv-lite)(\/.*)?$/ }, (args) => {
+    // 拦截直接引用 ssh2 / cpu-features / iconv-lite / mysql2。
+    // keepNodeDrivers=true 时（EdgeOne Node 云函数）保留 mysql2 与 iconv-lite：
+    // mysql2 是纯 JS 驱动，加载时就会 require("iconv-lite")，两者都必须真正
+    // 内联进产物，否则运行时会报 Cannot find package。
+    build.onResolve({ filter: /^(ssh2|cpu-features)(\/.*)?$/ }, (args) => {
       return { path: args.path, namespace: "empty-node-driver" }
     })
-    build.onResolve({ filter: /^mysql2(\/.*)?$/ }, (args) => {
-      return { path: args.path, namespace: "empty-node-driver" }
-    })
+    if (!opts.keepNodeDrivers) {
+      build.onResolve({ filter: /^iconv-lite(\/.*)?$/ }, (args) => {
+        return { path: args.path, namespace: "empty-node-driver" }
+      })
+      build.onResolve({ filter: /^mysql2(\/.*)?$/ }, (args) => {
+        return { path: args.path, namespace: "empty-node-driver" }
+      })
+    }
     build.onLoad(
       { filter: /.*/, namespace: "empty-node-driver" },
       () => {
@@ -100,7 +108,7 @@ export default {};
       },
     )
   },
-}
+})
 
 /**
  * dist/index.html 的换行符随获取途径而变（Windows 上 git autocrlf 克隆官方前端
@@ -166,7 +174,7 @@ async function build() {
       ...NODE_BUILTINS,
     ],
     loader: { ".node": "empty" },
-    plugins: [emptyNodeDriverPlugin],
+    plugins: [emptyNodeDriverPlugin()],
   })
 
   // EdgeOne Makers 的 Node 云函数入口。产物按平台约定落在项目根
@@ -180,10 +188,10 @@ async function build() {
     outfile: "cloud-functions/[[default]].js",
     minify: true,
     format: "esm",
-    external: ["ssh2", "cpu-features", "iconv-lite", "mysql2"],
+    external: ["ssh2", "cpu-features"],
     // 内联 dist/index.html 作为 SPA 兜底壳（需在 vite build 之后运行）
     loader: { ".html": "text", ".node": "empty" },
-    plugins: [emptyNodeDriverPlugin, normalizeHtmlEolPlugin],
+    plugins: [emptyNodeDriverPlugin({ keepNodeDrivers: true }), normalizeHtmlEolPlugin],
   })
 
   // EdgeOne Pages 官方约定的 Node Functions 目录是 node-functions/（平台
@@ -217,7 +225,7 @@ async function build() {
         "mysql2",
       ],
       loader: { ".html": "text", ".node": "empty" },
-      plugins: [emptyNodeDriverPlugin, normalizeHtmlEolPlugin, nodeShimPlugin],
+      plugins: [emptyNodeDriverPlugin(), normalizeHtmlEolPlugin, nodeShimPlugin],
     })
   }
 
