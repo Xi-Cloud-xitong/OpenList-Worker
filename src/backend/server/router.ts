@@ -276,6 +276,29 @@ async function jsonBodyGuard(c: Context, next: () => Promise<void>) {
   return next()
 }
 
+/**
+ * 只读镜像模式（SITE_READONLY=1）。
+ *
+ * 用于「与主实例共用同一个数据库、只对外提供浏览与 302 下载」的部署形态
+ * （典型：Docker 侧负责配置与上传写入，EdgeOne 侧只读）。
+ *
+ * 该模式下「登录」与「管理后台」整体不存在：在路由层就不放行，
+ * 既不是前端藏按钮，也不是等写库时才报错。
+ */
+function isSiteReadonly(env: any): boolean {
+  const v = String(env?.SITE_READONLY || "").trim().toLowerCase()
+  return v === "1" || v === "true" || v === "yes" || v === "on"
+}
+
+/** 只读镜像模式下不提供的接口前缀（相对 /api）。 */
+const READONLY_BLOCKED_PREFIXES = [
+  "/admin", // 管理后台：所有写操作的入口
+  "/auth/login", // 账号登录（含 /auth/login/hash）
+  "/auth/2fa", // 二次验证（登录流程的一部分）
+  "/authn", // WebAuthn / Passkey 登录
+  "/public/init", // 安装向导（会写入初始管理员）
+]
+
 export function setupRouter(app: Hono) {
   // JSON 请求体校验：在所有业务中间件之前，尽早拒绝空/损坏 body
   app.use("*", jsonBodyGuard)
@@ -342,6 +365,17 @@ export function setupRouter(app: Hono) {
       credentials: true,
     }),
   )
+
+  // ── 只读镜像模式：先把「登录 + 管理后台」整块摘掉 ──────────────
+  // 必须在所有业务路由之前注册，否则通配路由会先匹配到。
+  app.use("*", async (c, next) => {
+    if (!isSiteReadonly(c.env)) return next()
+    const path = c.req.path.replace(/^\/api/, "")
+    if (READONLY_BLOCKED_PREFIXES.some((p) => path === p || path.startsWith(p + "/"))) {
+      return c.json({ code: 404, message: "Not Found", data: null }, 404)
+    }
+    return next()
+  })
 
   // API core sub-routing (mounted at /api by the parent)
   app.route("/raw", rawRouter)
