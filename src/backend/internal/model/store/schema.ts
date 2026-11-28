@@ -273,7 +273,9 @@ export const TABLE_SQL_NAMES: Record<DdlTableName, string> = {
   storages: "storages",
   users: "users",
   shares: "sharing_dbs",
-  metas: "metas",
+  // Go 后端的 Meta 模型是单数表名 x_meta（不是 x_metas）。这里必须对齐，
+  // 否则与 Go 共用同一个 MySQL 库时会另建一张空表，读不到已配置的目录元信息。
+  metas: "meta",
   plugins: "plugins",
   sshkeys: "ssh_public_keys",
 }
@@ -432,7 +434,14 @@ function buildTableDdl(
 ): string {
   const parts: string[] = []
   for (const col of def.columns) {
-    let line = `${quote(col.name)} ${sqlType(col, dialect)}`
+    let type = sqlType(col, dialect)
+    // MySQL 8 不允许 TEXT 列参与主键/唯一索引（ER_BLOB_KEY_WITHOUT_LENGTH,
+    // 1170）。主键与 unique 列统一降级为 VARCHAR(255) —— 与 Go 后端的建表
+    // 结果一致，也保证共用同一个库时结构不冲突。
+    if (dialect === "mysql" && (col.pk || col.unique) && type === "TEXT") {
+      type = "VARCHAR(255)"
+    }
+    let line = `${quote(col.name)} ${type}`
     if (col.pk) {
       line += " PRIMARY KEY"
     } else if (!col.nullable) {
