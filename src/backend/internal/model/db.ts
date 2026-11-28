@@ -1020,7 +1020,7 @@ export const defaultDb = {
       disabled: false,
       sso_id: "",
       allow_ldap: false,
-      pwd_update_at: new Date().toISOString(),
+      pwd_ts: Math.floor(Date.now() / 1000),
     },
     {
       id: 2,
@@ -1035,7 +1035,7 @@ export const defaultDb = {
       disabled: true,
       sso_id: "",
       allow_ldap: false,
-      pwd_update_at: new Date().toISOString(),
+      pwd_ts: Math.floor(Date.now() / 1000),
     },
   ],
   metas: [],

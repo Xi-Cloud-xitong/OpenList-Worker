@@ -335,7 +335,7 @@ export async function getOrInitUsers(envCtx: any) {
       disabled: true,
       sso_id: "",
       allow_ldap: false,
-      pwd_update_at: new Date().toISOString(),
+      pwd_ts: Math.floor(Date.now() / 1000),
     }
     if (envPass) {
       // 显式配置了 ADMIN_PASS：自动初始化 admin（保持兼容）
@@ -349,7 +349,7 @@ export async function getOrInitUsers(envCtx: any) {
         disabled: false,
         sso_id: "",
         allow_ldap: false,
-        pwd_update_at: new Date().toISOString(),
+        pwd_ts: Math.floor(Date.now() / 1000),
       }
       await setUserPassword(admin, envPass)
       // 自愈：数据库中完全没有用户时补回 admin/guest 占位用户。

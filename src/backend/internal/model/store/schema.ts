@@ -168,8 +168,9 @@ export const TABLES: Record<DdlTableName, TableDef> = {
       { name: "sso_id", type: "string", nullable: true },
       { name: "authn", type: "string", nullable: true },  // WebAuthn credentials JSON
       { name: "allow_ldap", type: "bool", nullable: true },
-      // TS 特有：密码更新时间（Go 用 pwd_ts/pwd_hash/salt 内部字段，json:"-" 不落 API）
-      { name: "pwd_update_at", type: "date", nullable: true },
+      // 注意：这里不允许出现 Go 表里没有的列。
+      // 与 Go 共用同一个库时，UPSERT 会带上所有列名，多一列就是
+      // ER_BAD_FIELD_ERROR。历史字段 pwd_update_at 已并入 Go 的 pwd_ts。
     ],
   },
 
@@ -301,7 +302,24 @@ export function tableSqlName(table: DdlTableName, env?: any): string {
 /**
  * 对象字段值 → SQL 列值。
  */
-export function serializeColumn(col: ColumnDef, value: any): any {
+/**
+ * MySQL 的 DATETIME 只接受 'YYYY-MM-DD HH:mm:ss'，不接受 ISO 8601 的
+ * 'T'/'Z' 形式（严格模式下直接 1292 Incorrect datetime value）。
+ * 统一按 UTC 格式化，与连接池的 timezone: "Z" 保持一致。
+ */
+function formatMysqlDateTime(value: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0")
+  return (
+    `${value.getUTCFullYear()}-${p(value.getUTCMonth() + 1)}-${p(value.getUTCDate())} ` +
+    `${p(value.getUTCHours())}:${p(value.getUTCMinutes())}:${p(value.getUTCSeconds())}`
+  )
+}
+
+export function serializeColumn(
+  col: ColumnDef,
+  value: any,
+  dialect: "sqlite" | "mysql" = "sqlite",
+): any {
   if (value === undefined || value === null) {
     // 主键不能为 null，直接返回 null 让调用方处理
     if (col.pk) return null
@@ -327,6 +345,17 @@ export function serializeColumn(col: ColumnDef, value: any): any {
     case "json":
       return typeof value === "string" ? value : JSON.stringify(value)
     case "date": {
+      if (dialect === "mysql") {
+        if (value instanceof Date) return formatMysqlDateTime(value)
+        if (typeof value === "number") return formatMysqlDateTime(new Date(value))
+        const str = String(value)
+        // 兼容历史数据里已经存成 ISO 的值（例如旧版本写进去的 modified）
+        if (/^\d{4}-\d{2}-\d{2}T/.test(str)) {
+          const d = new Date(str)
+          if (!Number.isNaN(d.getTime())) return formatMysqlDateTime(d)
+        }
+        return str
+      }
       if (value instanceof Date) return value.toISOString()
       if (typeof value === "number") return new Date(value).toISOString()
       return String(value)
@@ -392,7 +421,11 @@ export function rowToEntity(table: DdlTableName, row: any): any {
 /**
  * 将对象转换为 INSERT 的列与参数。
  */
-export function entityToRow(table: DdlTableName, entity: any): {
+export function entityToRow(
+  table: DdlTableName,
+  entity: any,
+  dialect: "sqlite" | "mysql" = "sqlite",
+): {
   columns: string[]
   values: any[]
 } {
@@ -402,7 +435,7 @@ export function entityToRow(table: DdlTableName, entity: any): {
   for (const col of def.columns) {
     const key = col.key ?? col.name
     columns.push(col.name)
-    values.push(serializeColumn(col, entity?.[key]))
+    values.push(serializeColumn(col, entity?.[key], dialect))
   }
   return { columns, values }
 }

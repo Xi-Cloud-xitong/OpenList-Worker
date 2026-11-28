@@ -792,7 +792,7 @@ publicRouter.post("/init/setup", async (c) => {
       disabled: false,
       sso_id: "",
       allow_ldap: false,
-      pwd_update_at: new Date().toISOString(),
+      pwd_ts: Math.floor(Date.now() / 1000),
     }
     await setUserPassword(admin, password)
     db.users.push(admin)

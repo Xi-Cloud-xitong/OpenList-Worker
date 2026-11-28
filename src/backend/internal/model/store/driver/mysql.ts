@@ -17,7 +17,22 @@ function isNode(): boolean {
 function getMysqlConfig(env: any): any | null {
   const e = env || (typeof process !== "undefined" ? process.env : {}) || {}
   const url = e?.MYSQL_URLS
-  if (url) return url
+  if (url) {
+    // 连接串形式：解析成字段，便于与下面的连接参数合并。
+    // 密码里可能含 # / @ 等字符，必须走 URL 的百分号编码。
+    try {
+      const u = new URL(String(url))
+      return {
+        host: u.hostname,
+        port: u.port ? Number(u.port) : 3306,
+        user: decodeURIComponent(u.username),
+        password: decodeURIComponent(u.password),
+        database: u.pathname.replace(/^\//, ""),
+      }
+    } catch {
+      return String(url)
+    }
+  }
 
   const host = e?.MYSQL_HOST
   if (!host) return null
@@ -27,6 +42,33 @@ function getMysqlConfig(env: any): any | null {
     user: e?.MYSQL_USER || "",
     password: e?.MYSQL_PASS || "",
     database: e?.MYSQL_NAME || "",
+  }
+}
+
+/**
+ * 连接池参数（与 Go 侧共用库时必须显式约定的部分）。
+ *
+ * - dateStrings: DATETIME 原样返回 'YYYY-MM-DD HH:mm:ss' 字符串。
+ *   否则 mysql2 会返回 Date 对象，写回时又要转成 ISO 8601，而 MySQL 的
+ *   DATETIME 不接受带 T/Z 的形式（严格模式 1292）。原样往返最不容易出错。
+ * - charset: utf8mb4，避免中文挂载路径/备注乱码。
+ * - timezone: "Z"，与 serializeColumn 里按 UTC 格式化 DATETIME 保持一致。
+ */
+function buildPoolOptions(base: any, env: any): any {
+  const e = env || (typeof process !== "undefined" ? process.env : {}) || {}
+  const sslFlag = String(e?.MYSQL_SSL || "").trim().toLowerCase()
+  const useSsl = sslFlag === "1" || sslFlag === "true" || sslFlag === "yes" || sslFlag === "on"
+  return {
+    ...base,
+    charset: "utf8mb4",
+    dateStrings: true,
+    timezone: "Z",
+    connectTimeout: Number(e?.MYSQL_CONNECT_TIMEOUT || 10000),
+    connectionLimit: Number(e?.MYSQL_CONNECTION_LIMIT || 4),
+    waitForConnections: true,
+    queueLimit: 0,
+    enableKeepAlive: true,
+    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
   }
 }
 
@@ -46,7 +88,7 @@ async function getPool(env: any): Promise<any | null> {
   // 于是运行时报 "Cannot find package 'mysql2'"。字面量形式才能让
   // scripts/build-edge.mjs 把它真正内联进 cloud-functions 产物。
   const { createPool } = await import("mysql2/promise")
-  _pool = createPool(config)
+  _pool = createPool(buildPoolOptions(config, env))
   _poolKey = key
   return _pool
 }
@@ -193,6 +235,21 @@ export const mysqlDriver: Driver = {
         mode: "mysql",
       }
     } catch (err: any) {
+      // 连接级故障（网络/授权/握手）时丢弃池，下一次请求重建。
+      // 否则一个坏连接会在这个 isolate 的整个生命周期里持续失败。
+      const code = String(err?.code || "")
+      if (
+        code === "ECONNREFUSED" ||
+        code === "ETIMEDOUT" ||
+        code === "ECONNRESET" ||
+        code === "PROTOCOL_CONNECTION_LOST" ||
+        code === "ER_ACCESS_DENIED_ERROR" ||
+        code === "EHOSTUNREACH" ||
+        code === "ENOTFOUND"
+      ) {
+        _pool = null
+        _poolKey = null
+      }
       return {
         configured: true,
         connected: false,

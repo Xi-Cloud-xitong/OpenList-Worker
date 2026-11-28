@@ -20,7 +20,8 @@ userRouter.get("/list", async (c) => {
     disabled: !!u.disabled,
     sso_id: u.sso_id || "",
     allow_ldap: !!u.allow_ldap,
-    pwd_update_at: u.pwd_update_at || "",
+    // 对外仍沿用 pwd_update_at 字段名（前端在用），取值来自 Go 的 pwd_ts 列
+    pwd_update_at: u.pwd_ts ? new Date(Number(u.pwd_ts) * 1000).toISOString() : "",
     otp: !!u.otp_secret,
   }))
   return c.json({
@@ -122,7 +123,7 @@ userRouter.post("/create", async (c) => {
     disabled: !!body.disabled,
     sso_id: body.sso_id || "",
     allow_ldap: !!body.allow_ldap,
-    pwd_update_at: new Date().toISOString(),
+    pwd_ts: Math.floor(Date.now() / 1000),
   }
 
   await setUserPassword(newUser, body.password || "")

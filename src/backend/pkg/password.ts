@@ -84,14 +84,10 @@ export async function setUserPassword(
   plain: string,
 ): Promise<void> {
   user.salt = generateSalt()
-  user.password = await twoStepHash(plain, user.salt)
-  user.pwd_update_at = new Date().toISOString()
-  if (user && Object.prototype.hasOwnProperty.call(user, "pwd_hash")) {
-    user.pwd_hash = user.password
-  }
-  if (user && Object.prototype.hasOwnProperty.call(user, "pwd_ts")) {
-    user.pwd_ts = Math.floor(Date.now() / 1000)
-  }
+  const hash = await twoStepHash(plain, user.salt)
+  user.password = hash
+  user.pwd_hash = hash
+  user.pwd_ts = Math.floor(Date.now() / 1000)
 }
 
 /**
@@ -105,7 +101,10 @@ export async function setUserPassword(
  * 取值为空字符串（旧数据/未设置）时两侧一致，视为相等，不影响历史账号。
  */
 export function passwordStampOf(user: any): string {
-  return String(user?.pwd_update_at ?? "")
+  // 用 Go 的 pwd_ts 列（unix 秒）作为指纹来源。
+  // 为什么不用 TS 自己的 pwd_update_at：那一列 Go 的表里没有，与 Go 共用同一个
+  // 库时写回会 ER_BAD_FIELD_ERROR；改用 pwd_ts 还能让两侧的「改密即失效」语义统一。
+  return String(user?.pwd_ts ?? "")
 }
 
 /** 校验令牌内的密码指纹是否与数据库当前值一致 */

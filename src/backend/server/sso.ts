@@ -205,7 +205,7 @@ async function autoRegister(db: any, username: string, ssoId: string): Promise<a
     disabled: false,
     sso_id: ssoId,
     allow_ldap: false,
-    pwd_update_at: new Date().toISOString(),
+    pwd_ts: Math.floor(Date.now() / 1000),
   }
   // SSO 用户不通过本地口令登录，但仍以双层哈希存储随机口令，避免存明文
   await setUserPassword(user, generateRandomPassword())

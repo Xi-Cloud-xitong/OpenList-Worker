@@ -204,7 +204,11 @@ export const sqlFormat: FormatAdapter = {
           continue
         }
 
-        const { columns, values } = entityToRow(table, entity)
+        const { columns, values } = entityToRow(
+          table,
+          entity,
+          driver.name === "mysql" ? "mysql" : "sqlite",
+        )
         const upsert = upsertSql(qn(table, env), columns, values, driver)
         statements.push({ sql: upsert.sql, params: upsert.params })
       }
@@ -262,12 +266,18 @@ export const sqlFormat: FormatAdapter = {
     }
     const t = table as TableName
 
-    const statements: Array<{ sql: string; params: any[] }> = [
-      { sql: `DELETE FROM ${qn(t, env)}`, params: [] },
-    ]
+    // 注意：这里**不能**先 DELETE 整表。
+    // 与 Go 实例共用一个库时，整表 DELETE 会瞬间清空对方的数据（哪怕下一句
+    // 就重新插入，中间也存在空窗，且对方并发写入的行会被直接抹掉）。
+    // 删除语义只能由 save() 走「快照差集」完成；本方法只做 UPSERT。
+    const statements: Array<{ sql: string; params: any[] }> = []
 
     for (const entity of records) {
-      const { columns, values } = entityToRow(t, entity)
+      const { columns, values } = entityToRow(
+        t,
+        entity,
+        driver.name === "mysql" ? "mysql" : "sqlite",
+      )
       const placeholders = columns.map(() => "?").join(", ")
       const sql = `INSERT INTO ${qn(t, env)} (${columns
         .map((c) => quote(c))
