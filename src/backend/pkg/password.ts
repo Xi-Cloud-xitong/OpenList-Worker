@@ -62,8 +62,22 @@ export function isHex64(value: string): boolean {
 }
 
 /**
+ * 读取用户的「已存储口令哈希」。
+ *
+ * Go OpenList 4.2.x 把双层哈希存在 `pwd_hash` 列（`password` 列保留但为空），
+ * 早期版本存在 `password` 列。与 Go 共用同一个 MySQL 库时，必须优先读
+ * `pwd_hash`，否则会把已有管理员误判为「未初始化」，并把访客导向安装向导。
+ */
+export function storedPasswordHash(user: any): string {
+  return String(user?.pwd_hash || user?.password || "").trim()
+}
+
+/**
  * 统一写入口令（对应 Go User.SetPassword）：
  * 生成新盐并写入双层哈希。调用方负责 saveDb 持久化。
+ *
+ * 若当前行来自 Go 新版库（存在 pwd_hash / pwd_ts 字段），同步写入这两列，
+ * 保证改密后 Go 侧也能用新口令登录，不会出现两侧口令分叉。
  */
 export async function setUserPassword(
   user: any,
@@ -72,6 +86,12 @@ export async function setUserPassword(
   user.salt = generateSalt()
   user.password = await twoStepHash(plain, user.salt)
   user.pwd_update_at = new Date().toISOString()
+  if (user && Object.prototype.hasOwnProperty.call(user, "pwd_hash")) {
+    user.pwd_hash = user.password
+  }
+  if (user && Object.prototype.hasOwnProperty.call(user, "pwd_ts")) {
+    user.pwd_ts = Math.floor(Date.now() / 1000)
+  }
 }
 
 /**

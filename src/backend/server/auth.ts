@@ -23,6 +23,7 @@ import {
 import {
   staticHash,
   saltedHash,
+  storedPasswordHash,
   setUserPassword,
   isHex64,
   passwordStampOf,
@@ -269,9 +270,7 @@ export async function verifyUserStaticHash(
   user: any,
   inputStatic: string,
 ): Promise<boolean> {
-  const stored = String(user?.password || "")
-    .trim()
-    .toLowerCase()
+  const stored = storedPasswordHash(user).toLowerCase()
   const input = String(inputStatic || "")
     .trim()
     .toLowerCase()
@@ -287,7 +286,7 @@ export async function verifyUserPassword(
   user: any,
   plain: string,
 ): Promise<boolean> {
-  const stored = String(user?.password || "").trim()
+  const stored = storedPasswordHash(user)
   if (!stored) return false
   return verifyUserStaticHash(user, await staticHash(plain))
 }
@@ -385,7 +384,7 @@ export async function getOrInitUsers(envCtx: any) {
     //   legacy-format     -> LEFT UNTOUCHED, only a warning is logged, so an
     //                        existing deployment is never locked out nor
     //                        silently reset by upgrading.
-    const adminPass = adminUser ? String(adminUser.password || "").trim() : ""
+    const adminPass = adminUser ? storedPasswordHash(adminUser) : ""
     const isValidFormat = /^[0-9a-f]{64}$/i.test(adminPass)
     if (adminUser && !isValidFormat) {
       const envPass =

@@ -16,7 +16,7 @@ import {
   readDriver,
   readFormat,
 } from "../internal/model/store/backend"
-import { setUserPassword } from "../pkg/password"
+import { setUserPassword, storedPasswordHash } from "../pkg/password"
 // 脱敏 / 截断：与全局 503 拦截（index.ts）共用同一套规则
 import { reasonLines, redact } from "./storage-error"
 
@@ -647,7 +647,7 @@ publicRouter.get("/init_status", async (c) => {
 
     const db = await getDb(c.env)
     const admin = (db.users || []).find((u: any) => u.role === 2)
-    initialized = Boolean(admin && String(admin.password || "").trim() !== "")
+    initialized = Boolean(admin && storedPasswordHash(admin) !== "")
   }
 
   // 就绪判定：加密密钥在**真实来源**（env 或 KV）可读。

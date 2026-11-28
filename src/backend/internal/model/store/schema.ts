@@ -155,6 +155,10 @@ export const TABLES: Record<DdlTableName, TableDef> = {
       { name: "id", type: "number", pk: true },
       { name: "username", type: "string", unique: true },
       { name: "password", type: "string", nullable: true },
+      // Go OpenList 4.2.x 起的口令列：双层 SHA256 哈希 + 时间戳。
+      // 与 Go 共用同一个库时必须映射这两列，否则读不到已配置的管理员口令。
+      { name: "pwd_hash", type: "string", nullable: true },
+      { name: "pwd_ts", type: "number", nullable: true },
       { name: "base_path", type: "string", nullable: true },
       { name: "role", type: "number", nullable: true },
       { name: "disabled", type: "bool", nullable: true },
