@@ -30,34 +30,6 @@ function getMysqlConfig(env: any): any | null {
   }
 }
 
-
-/**
- * 只读模式（DB_READONLY=1）。
- *
- * 用于「同一个库被两个实例共用、其中一侧只读」的部署形态（典型：Docker 侧
- * 负责配置与上传，EdgeOne 侧只做对外浏览与 302 下载）。
- *
- * 为什么必须在驱动层硬拦，而不是只在前端藏掉按钮：sql 格式的 save() 是
- * 「全表 UPSERT + 删除本端不存在的行」，两个写者并发时必然互相覆盖 ——
- * 只读实例一旦触发一次保存，就会把主实例在这期间写入的改动整表回退。
- * 这里直接抛错，让调用方立刻失败，而不是静默改坏共享数据。
- */
-function isReadonly(env?: any): boolean {
-  const e = env || (typeof process !== "undefined" ? process.env : {}) || {}
-  const v = String(e.DB_READONLY || "").trim().toLowerCase()
-  return v === "1" || v === "true" || v === "yes" || v === "on"
-}
-
-function assertWritable(env: any, op: string): void {
-  if (isReadonly(env)) {
-    throw new Error(
-      "[READONLY] 该实例已配置 DB_READONLY=1（只读），拒绝执行 " +
-        op +
-        "。配置写入请在主实例（Docker 侧）操作。"
-    )
-  }
-}
-
 let _pool: any = null
 let _poolKey: string | null = null
 
@@ -117,7 +89,6 @@ export const mysqlDriver: Driver = {
   },
 
   async put(key: string, value: string, env?: any): Promise<void> {
-    assertWritable(env, "put")
     const pool = await getPool(env)
     if (!pool) throw new Error("MySQL pool not available")
 
@@ -129,7 +100,6 @@ export const mysqlDriver: Driver = {
   },
 
   async delete(key: string, env?: any): Promise<void> {
-    assertWritable(env, "delete")
     const pool = await getPool(env)
     if (!pool) throw new Error("MySQL pool not available")
 
@@ -159,7 +129,6 @@ export const mysqlDriver: Driver = {
   },
 
   async execute(sql: string, params: any[], env?: any): Promise<void> {
-    assertWritable(env, "execute")
     const pool = await getPool(env)
     if (!pool) throw new Error("MySQL pool not available")
 
@@ -171,7 +140,6 @@ export const mysqlDriver: Driver = {
     statements: Array<{ sql: string; params: any[] }>,
     env?: any
   ): Promise<void> {
-    assertWritable(env, "batch")
     const pool = await getPool(env)
     if (!pool) throw new Error("MySQL pool not available")
 

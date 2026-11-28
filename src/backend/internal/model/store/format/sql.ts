@@ -106,6 +106,38 @@ async function listKeys(
     .filter((k: string) => k !== "")
 }
 
+
+/**
+ * 本次 load 的快照（按表 / 主键 / 行内容）。
+ *
+ * 用 WeakMap 挂在 db 对象上，而不是塞进对象属性：db 会被上层随意展开、
+ * 序列化、深拷贝，混进一个快照字段既容易被污染，也会让 KV 格式的 JSON 变大。
+ */
+type TableSnapshot = Record<string, Record<string, string>>
+const baselineByDb = new WeakMap<object, TableSnapshot>()
+
+function snapshotOf(db: any): TableSnapshot {
+  const snap: TableSnapshot = {}
+  for (const table of TABLE_NAMES) {
+    const rows: Record<string, string> = {}
+    for (const entity of db?.[table] || []) {
+      const key = entity?.[TABLE_KEY[table]]
+      if (key === undefined || key === null) continue
+      rows[String(key)] = JSON.stringify(entity)
+    }
+    snap[table] = rows
+  }
+  return snap
+}
+
+function readBaseline(db: any): TableSnapshot | null {
+  return db && typeof db === "object" ? baselineByDb.get(db) || null : null
+}
+
+function writeBaseline(db: any): void {
+  if (db && typeof db === "object") baselineByDb.set(db, snapshotOf(db))
+}
+
 export const sqlFormat: FormatAdapter = {
   name: "sql",
 
@@ -129,6 +161,9 @@ export const sqlFormat: FormatAdapter = {
       out[table] = rows.map((r: any) => rowToEntity(table, r))
     }
 
+    // 记录本次加载的快照，save() 靠它做增量写入
+    writeBaseline(out)
+
     return out
   },
 
@@ -139,46 +174,46 @@ export const sqlFormat: FormatAdapter = {
 
     const statements: Array<{ sql: string; params: any[] }> = []
 
-    // 策略：**UPSERT 每行 + 删除已不存在的行**，而非「先清空再插入」。
+    // ── 增量写入（多实例共用一个库时的关键）─────────────────────────
     //
-    // 为什么不用 DELETE 全表：DELETE 与 INSERT 之间存在「表为空」的窗口，
-    // 若批量执行中途失败，数据会整体丢失；与 Go 后端共享同一物理库时，
-    // DELETE 还会清掉 Go 侧并发写入的行。
+    // 历史实现是「UPSERT 每张表的每一行 + 删除本端不存在的行」。单实例没问题，
+    // 但同一个库被两个实例共用时（典型：Docker 侧写入配置与上传，EdgeOne 侧
+    // 对外浏览与 302 下载）必然互相覆盖：一侧保存时会把另一侧这期间写入的行
+    // 整表回退，DELETE 还会直接删掉对方新增的行。
     //
-    // UPSERT 保证既有行先被覆盖（不丢数据），再删除本端不再持有的键。
-    // 注意：仍需按主键比对以删除"本端删除了的记录"，且该删除是必要的，
-    // 否则历史残留行不会被清理。
+    // 改成「与本次 load 的快照做差」：
+    //   1) 只有内容真的变了的行才发 UPSERT（绝大多数行完全不动）；
+    //   2) 只删除「加载时存在、现在被删掉」的行，绝不删别的实例新增的行。
+    // 两个写者于是各自只影响自己改过的行。同一行被双方同时修改时仍是后写覆盖
+    // —— 表里没有版本列，这一点无法在应用层完全避免，但影响面从「整库」缩到「单行」。
+    const baseline = readBaseline(data)
+
     for (const table of TABLE_NAMES) {
       const keyCol = TABLE_KEY[table]
       const entities: any[] = data?.[table] || []
-      const keepKeys: string[] = []
+      const baseMap = baseline?.[table] || null
+      const seen = new Set<string>()
 
       for (const entity of entities) {
+        const pk = entity?.[keyCol]
+        const pkStr = pk === undefined || pk === null ? null : String(pk)
+        if (pkStr !== null) seen.add(pkStr)
+
+        // 有快照且该行内容未变 → 跳过，避免无意义地覆盖别人的改动
+        if (baseMap && pkStr !== null && baseMap[pkStr] === JSON.stringify(entity)) {
+          continue
+        }
+
         const { columns, values } = entityToRow(table, entity)
         const upsert = upsertSql(qn(table, env), columns, values, driver)
         statements.push({ sql: upsert.sql, params: upsert.params })
-
-        const pk = entity?.[keyCol]
-        if (pk !== undefined && pk !== null) keepKeys.push(String(pk))
       }
 
-      // 删除本端已移除的行（keys 为空则整表清空，与原语义一致）
-      if (keepKeys.length === 0) {
-        statements.push({ sql: `DELETE FROM ${qn(table, env)}`, params: [] })
-      } else if (keepKeys.length <= MAX_BIND_PARAMS || !driver.query) {
-        statements.push({
-          sql: `DELETE FROM ${qn(table, env)} WHERE ${quote(keyCol)} NOT IN (${keepKeys
-            .map(() => "?")
-            .join(", ")})`,
-          params: keepKeys,
-        })
-      } else {
-        // 保留键超过单语句参数上限（默认配置的 settings 就有 114 条）：
-        // 直接 NOT IN 会撞 D1 的 100 个绑定参数上限，必须换成差集 + 分片 IN。
-        const keep = new Set(keepKeys)
-        const stale = (await listKeys(driver, table, keyCol, env)).filter(
-          (k) => !keep.has(k),
-        )
+      // 只删除「本端加载时有、现在没了」的行。
+      // 没有快照时（内存新建库/首次写入）一律不删：此时无法区分「本端删除」
+      // 与「别的实例新增」，宁可不删也不要误伤共享数据。
+      if (baseMap) {
+        const stale = Object.keys(baseMap).filter((k) => !seen.has(k))
         for (let i = 0; i < stale.length; i += MAX_BIND_PARAMS) {
           const group = stale.slice(i, i + MAX_BIND_PARAMS)
           statements.push({
@@ -202,6 +237,8 @@ export const sqlFormat: FormatAdapter = {
     )
 
     await driver.batch(statements, env)
+    // 写成功后刷新快照：同一个 db 对象可能被连续保存多次
+    writeBaseline(data)
     return true
   },
 
