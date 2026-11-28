@@ -39,9 +39,13 @@ async function getPool(env: any): Promise<any | null> {
   const key = JSON.stringify(config)
   if (_pool && _poolKey === key) return _pool
   
-  // 动态 import，避免打包到 Workers
-  const specifier = "mysql2/promise"
-  const { createPool } = await import(specifier)
+  // 动态 import，避免打包到 Workers。
+  // 注意：这里必须是**字面量**说明符。写成 `const s = "mysql2/promise";
+  // await import(s)` 会让打包器无法静态解析，产物里留下一条运行时
+  // import("mysql2/promise")；而 EdgeOne Node 云函数目录下没有 node_modules，
+  // 于是运行时报 "Cannot find package 'mysql2'"。字面量形式才能让
+  // scripts/build-edge.mjs 把它真正内联进 cloud-functions 产物。
+  const { createPool } = await import("mysql2/promise")
   _pool = createPool(config)
   _poolKey = key
   return _pool
