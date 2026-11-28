@@ -1,8 +1,11 @@
-name: Deploy to EdgeOne Makers
+name: Deploy to EdgeOne Makers (manual fallback)
+
+# EdgeOne 已经以 GitHub 方式关联了本仓库（Production 环境 = main 分支，AutoDeploy 已开），
+# 所以每次 push 到 main 都会由 EdgeOne 自己构建并部署。
+# 这个工作流只作为「手动兜底」：当 EdgeOne 侧的构建出问题、需要直接从本地产物
+# 推一次时，在 Actions 页面点 Run workflow 即可，不会与 EdgeOne 的自动构建冲突。
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
