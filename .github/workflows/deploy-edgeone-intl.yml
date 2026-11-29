@@ -1,0 +1,45 @@
+name: Deploy to EdgeOne Makers (International)
+
+# 腾讯云国际站（console.edgeone.ai / Site: global）的第二条链路。
+# 与国内站的差别只有 API Token：国际站的 token 只能打 pages-api.edgeone.ai，
+# 国内站的只能打 pages-api.cloud.tencent.com，混用会报
+# "The Token usage region is incorrect"。
+#
+# 两个站点共用同一个 MySQL 与同一份源码，靠 sql 格式的增量写入保证互不覆盖。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: edgeone-deploy-intl
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.1'
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Deploy to EdgeOne Makers (global)
+        env:
+          EDGEONE_API_TOKEN_INTL: ${{ secrets.EDGEONE_API_TOKEN_INTL }}
+        run: npx --yes edgeone@1.7.7 makers deploy -n openlist -t "$EDGEONE_API_TOKEN_INTL"
